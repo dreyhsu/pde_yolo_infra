@@ -1,7 +1,9 @@
 import os
 import cv2
 import argparse
-import random
+import math
+import shutil
+import tempfile
 from tqdm import tqdm
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -9,15 +11,20 @@ import albumentations as A
 
 def load_yolo_annotations(label_path):
     """載入 YOLO 格式的標籤檔"""
-    annotations = []
     bboxes = []
     class_labels = []
     if os.path.exists(label_path):
-        with open(label_path, 'r') as f:
+        with open(label_path, 'r', encoding='utf-8-sig') as f:
             for line in f:
                 parts = line.strip().split()
+                if not parts:
+                    continue
+                if len(parts) != 5:
+                    raise ValueError(f"{label_path}: expected class cx cy width height detection labels")
                 class_id = int(parts[0])
                 bbox = [float(x) for x in parts[1:]]
+                if class_id < 0 or not all(math.isfinite(x) and 0 <= x <= 1 for x in bbox) or min(bbox[2:]) <= 0:
+                    raise ValueError(f"{label_path}: invalid class ID or normalized bounding box")
                 bboxes.append(bbox)
                 class_labels.append(class_id)
     return bboxes, class_labels, 'yolo'
@@ -134,8 +141,11 @@ def detect_and_load_annotations(image_path, labels_dir):
 
     return None, None, None, None, None
 
-def main(args):
+def augment_directory(args, strict=False, include_backgrounds=False):
     """主程式"""
+    image_root = Path(args.images_dir)
+    if not image_root.is_dir():
+        raise ValueError(f"Image directory does not exist: {image_root}")
     # 建立輸出資料夾
     os.makedirs(args.output_images, exist_ok=True)
     os.makedirs(args.output_labels, exist_ok=True)
@@ -161,8 +171,8 @@ def main(args):
             # 使用者指定了隨機旋轉角度
             print(f"啟用隨機角度旋轉，範圍: +/- {rotate_limit} 度")
             rotation_transforms = [
-                A.Rotate(limit=rotate_limit, p=0.7, border_mode=cv2.BORDER_CONSTANT, fill_value=0),
-                A.Affine(scale=(0.9, 1.1), translate_percent=0.1, p=0.5, border_mode=cv2.BORDER_CONSTANT, fill_value=0),
+                A.Rotate(limit=rotate_limit, p=0.7, border_mode=cv2.BORDER_CONSTANT),
+                A.Affine(scale=(0.9, 1.1), translate_percent=0.1, p=0.5),
             ]
         else:
             # 預設使用 90/180/270 度旋轉
@@ -179,26 +189,35 @@ def main(args):
 
     transform_yolo, transform_voc = create_transforms(args.rotate_limit, args.rotate_step)
 
-    image_files = [f for f in os.listdir(args.images_dir) if f.lower().endswith(('.png', '.jpg', '.jpeg'))]
+    image_files = sorted(path for path in image_root.rglob('*')
+                         if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS)
+    created = 0
 
     print(f"找到 {len(image_files)} 張影像，開始進行擴增...")
 
-    for filename in tqdm(image_files):
+    for source_path in tqdm(image_files):
+        filename = source_path.relative_to(image_root)
         # 讀取影像
-        image_path = str(Path(args.images_dir) / filename)
+        image_path = str(source_path)
         image = cv2.imread(image_path)
         if image is None:
+            if strict:
+                raise ValueError(f"Cannot decode image: {image_path}")
             print(f"警告：無法讀取影像 {image_path}")
             continue
         image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
         h, w, _ = image.shape
 
         # 自動偵測並載入標籤
-        bboxes, class_labels, ann_format, save_func, ann_ext = detect_and_load_annotations(image_path, args.labels_dir)
+        bboxes, class_labels, ann_format, save_func, ann_ext = detect_and_load_annotations(
+            image_path, Path(args.labels_dir) / filename.parent)
 
         if bboxes is None:
-            print(f"警告：找不到影像 {filename} 對應的標籤檔，跳過。")
-            continue
+            if include_backgrounds:
+                bboxes, class_labels, ann_format, save_func, ann_ext = [], [], 'yolo', save_yolo_annotations, '.txt'
+            else:
+                print(f"警告：找不到影像 {filename} 對應的標籤檔，跳過。")
+                continue
 
         # 根據格式選擇擴增流程
         transform = transform_voc if ann_format == 'pascal_voc' else transform_yolo
@@ -219,59 +238,162 @@ def main(args):
                     # 建立一個包含固定旋轉和隨機擴增的流程
                     # 這裡我們將固定旋轉與 `transform` 中的其他擴增結合
                     rotation_transform = A.Compose([
-                        A.Rotate(limit=(angle, angle), p=1.0, border_mode=cv2.BORDER_CONSTANT, value=0)] + transform.transforms,
+                        A.Rotate(limit=(angle, angle), p=1.0, border_mode=cv2.BORDER_CONSTANT)] + transform.transforms,
                         bbox_params=transform.processors['bboxes'].params
                     )
                     augmented = rotation_transform(image=image, bboxes=bboxes, class_labels=class_labels)
-                    new_filename_base = f"{os.path.splitext(filename)[0]}_rot{angle}"
+                    new_filename_base = filename.parent / f"{filename.stem}_rot{angle}"
                 else:
                     augmented = transform(image=image, bboxes=bboxes, class_labels=class_labels)
-                    new_filename_base = f"{os.path.splitext(filename)[0]}_aug_{i}"
+                    new_filename_base = filename.parent / f"{filename.stem}_aug_{i}"
 
                 aug_image = augmented['image']
                 aug_h, aug_w, _ = aug_image.shape
                 aug_bboxes = augmented['bboxes']
                 aug_labels = augmented['class_labels']
 
-                if not aug_bboxes: # 如果擴增後所有物件都超出邊界，則跳過
+                if not len(aug_bboxes) and (bboxes or not include_backgrounds):
                     continue
 
                 # 產生新的檔名
-                new_image_filename = new_filename_base + '.jpg'
-                new_image_path = os.path.join(args.output_images, new_image_filename)
-                new_label_path = os.path.join(args.output_labels, new_filename_base + ann_ext)
+                new_image_filename = str(new_filename_base) + ('.png' if strict else '.jpg')
+                new_image_path = Path(args.output_images) / new_image_filename
+                new_label_path = Path(args.output_labels) / (str(new_filename_base) + ann_ext)
+                if strict and (new_image_path.exists() or new_label_path.exists()):
+                    raise ValueError(f"Augmented filename would overwrite an existing sample: {new_image_filename}")
+                new_image_path.parent.mkdir(parents=True, exist_ok=True)
+                new_label_path.parent.mkdir(parents=True, exist_ok=True)
 
                 # 儲存擴增後的影像與標籤
                 aug_image_bgr = cv2.cvtColor(aug_image, cv2.COLOR_RGB2BGR)
-                cv2.imwrite(new_image_path, aug_image_bgr)
+                if not cv2.imwrite(str(new_image_path), aug_image_bgr):
+                    raise ValueError(f"Failed to write {new_image_path}")
                 
                 save_kwargs = {
-                    'filename': new_image_filename,
+                    'filename': Path(new_image_filename).name,
                     'width': aug_w,
                     'height': aug_h,
                     'depth': 3
                 }
                 save_func(new_label_path, aug_bboxes, aug_labels, **save_kwargs)
+                created += 1
 
             except Exception as e:
+                if strict:
+                    raise ValueError(f"Failed to augment {filename}: {e}") from e
                 print(f"錯誤：在擴增檔案 {filename} 時發生問題: {e}")
 
     print("影像擴增完成！")
-    print(f"擴增後的影像儲存於: {args.output_images}")
-    print(f"擴增後的標籤儲存於: {args.output_labels}")
+    if not strict:
+        print(f"擴增後的影像儲存於: {args.output_images}")
+        print(f"擴增後的標籤儲存於: {args.output_labels}")
+    return created
+
+
+IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.bmp', '.webp', '.tif', '.tiff'}
+
+
+def augment_dataset(args):
+    """Keep originals, augment train only, and publish a separate YOLO dataset."""
+    import yaml
+    from data_crop_roi import discover_dataset, read_class_names, validate_output
+
+    root = Path(args.dataset).expanduser().resolve()
+    output = Path(args.output).expanduser().resolve()
+    validate_output(root, output)
+    samples, splits = discover_dataset(root)
+    names = read_class_names(root, yaml)
+    if names is None:
+        raise ValueError("Dataset mode requires data.yaml or classes.txt with the original class names.")
+    if not any(sample.split == 'train' for sample in samples):
+        raise ValueError("No training images found.")
+    # Reject ambiguous labels before copying or generating anything.
+    for sample in samples:
+        if sample.label.with_suffix('.xml').exists():
+            raise ValueError(f"Dataset mode supports YOLO .txt detection labels only: {sample.label.with_suffix('.xml')}")
+        if sample.label.exists():
+            _, classes, _ = load_yolo_annotations(sample.label)
+            if any(class_id >= len(names) for class_id in classes):
+                raise ValueError(f"Class ID exceeds names in {sample.label}")
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix=f'.{output.name}-', dir=str(output.parent)))
+    try:
+        for split in splits:
+            if (root / 'images' / split).is_dir():
+                images, labels = root / 'images' / split, root / 'labels' / split
+            else:
+                images, labels = root / split / 'images', root / split / 'labels'
+            shutil.copytree(images, stage / 'images' / split)
+            if labels.is_dir():
+                shutil.copytree(labels, stage / 'labels' / split)
+            else:
+                (stage / 'labels' / split).mkdir(parents=True)
+            if split == 'train':
+                training_images, training_labels = images, labels
+
+        training_args = argparse.Namespace(**vars(args))
+        training_args.images_dir = str(training_images)
+        training_args.labels_dir = str(training_labels)
+        training_args.output_images = str(stage / 'images' / 'train')
+        training_args.output_labels = str(stage / 'labels' / 'train')
+        created = augment_directory(training_args, strict=True, include_backgrounds=True)
+
+        metadata = {'path': str(output), **{split: f'images/{split}' for split in splits}, 'names': names}
+        (stage / 'data.yaml').write_text(yaml.safe_dump(metadata, sort_keys=False, allow_unicode=True), encoding='utf-8')
+        (stage / 'classes.txt').write_text('\n'.join(names) + '\n', encoding='utf-8')
+        if (root / 'roi.json').is_file():
+            shutil.copy2(root / 'roi.json', stage / 'roi.json')
+        if output.exists():
+            raise ValueError(f"Output appeared during processing; refusing to replace it: {output}")
+        stage.rename(output)
+    except BaseException:
+        shutil.rmtree(stage)
+        raise
+    print(f"Saved dataset: {output}")
+    print(f"Added {created} augmented training images; original samples and validation/test files retained.")
+    print(f"Train with: {output / 'data.yaml'}")
+    return created
+
+
+def main(args):
+    if getattr(args, 'dataset', None):
+        return augment_dataset(args)
+    return augment_directory(args)
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description="Augment a split YOLO dataset or separate image/label directories.")
+    parser.add_argument('--dataset', help="Dataset mode: root with images/train + images/val, or train/images + val/images")
+    parser.add_argument('--output', help="Dataset mode: new output dataset root (must not exist)")
+    parser.add_argument("--images_dir", help="Directory mode: source images")
+    parser.add_argument("--labels_dir", help="Directory mode: source labels")
+    parser.add_argument("--output_images", help="Directory mode: augmented image output")
+    parser.add_argument("--output_labels", help="Directory mode: augmented label output")
+    parser.add_argument("--num_augmentations", type=int, default=5, help="Augmented copies per training image (default: 5)")
+    parser.add_argument("--rotate_limit", type=int, default=None, help="Random rotation limit in degrees")
+    parser.add_argument("--rotate_step", type=int, default=None, help="Fixed rotation step; must divide 360; overrides --num_augmentations")
+    args = parser.parse_args(argv)
+    directory_args = (args.images_dir, args.labels_dir, args.output_images, args.output_labels)
+    if args.dataset:
+        if not args.output or any(value is not None for value in directory_args):
+            parser.error("Use --dataset ROOT --output NEW_ROOT without the directory-mode arguments.")
+    elif args.output or not all(directory_args):
+        parser.error("Provide --dataset and --output, or all four directory-mode arguments.")
+    if args.num_augmentations < 1:
+        parser.error("--num_augmentations must be positive.")
+    if args.rotate_step is not None and (args.rotate_step <= 0 or 360 % args.rotate_step != 0):
+        parser.error("--rotate_step must be positive and divide 360 exactly.")
+    if args.rotate_limit is not None and not 0 <= args.rotate_limit <= 180:
+        parser.error("--rotate_limit must be between 0 and 180.")
+    return args
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="YOLO 資料集影像擴增 CLI 工具")
-    parser.add_argument("--images_dir", type=str, required=True, help="原始影像資料夾的路徑")
-    parser.add_argument("--labels_dir", type=str, required=True, help="原始標籤資料夾的路徑")
-    parser.add_argument("--output_images", type=str, required=True, help="擴增後影像的儲存路徑")
-    parser.add_argument("--output_labels", type=str, required=True, help="擴增後標籤的儲存路徑")
-    parser.add_argument("--num_augmentations", type=int, default=5, help="每張原始影像要產生的擴增版本數量")
-    parser.add_argument("--rotate_limit", type=int, default=None, help="(模式1) 指定隨機旋轉的最大角度 (例如: 40)。")
-    parser.add_argument("--rotate_step", type=int, default=None, help="(模式2) 指定固定旋轉的角度步長 (例如: 45)。若指定此項，會忽略 --num_augmentations。")
-    
-    args = parser.parse_args()
-    main(args)
+    args = parse_args()
+    try:
+        main(args)
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"Error: {error}")
 
 # --images_dir D:\Dre\PDE_yolo_infra\train_dataset\ks_vms\KS_honeywell\images --labels_dir D:\Dre\PDE_yolo_infra\train_dataset\ks_vms\KS_honeywell\labels --output_images D:\Dre\PDE_yolo_infra\train_dataset\ks_vms\KS_honeywell_aug\images --output_labels D:\Dre\PDE_yolo_infra\train_dataset\ks_vms\KS_honeywell_aug\labels
