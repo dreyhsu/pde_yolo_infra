@@ -6,7 +6,7 @@ from pathlib import Path
 
 # --- Configuration ---
 INPUT_CSV = 'crop_task.csv'
-VIDEO_DIR = 'video/ks_vms'
+VIDEO_DIR = 'video/nk_sealant'
 CLIP_DIR = 'clip'
 DEFAULT_EXTENSION = '.mp4'
 
@@ -56,7 +56,8 @@ def cut_video(input_path, output_path, start_str, end_str):
         '-i', str(input_path),      # Input file
         '-t', str(duration),        # Record for this duration
         '-q:v', '1',                # High quality video
-        '-c:a', 'copy',             # Copy audio
+        # '-c:a', 'copy',             # Copy audio (avi)
+        '-c:a', 'copy',             # Copy audio (mp4)
         '-y',                       # Overwrite
         str(output_path)
     ]

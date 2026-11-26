@@ -3,7 +3,7 @@ import random
 import shutil
 import sys
 
-TARGET_PATH = "train_dataset\p01_0427_aug"
+TARGET_PATH = r"D:\Dre\PDE_yolo_infra\train_dataset\ks_vms\1125"
 
 def split_dataset(target_path, val_ratio=0.2):
     """

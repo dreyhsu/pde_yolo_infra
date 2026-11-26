@@ -1,19 +1,21 @@
 import os
 import shutil
 
+import yaml
+
 # Datasets to merge (in order). Filenames are already prefixed per-dataset,
 # so images/labels can be copied flat without renaming.
 SOURCE_DIRS = [
-    os.path.join("transfer", "hph_packing_1"),
-    os.path.join("transfer", "hph_packing_2"),
-    os.path.join("transfer", "hph_packing_3"),
+    r"D:\Dre\PDE_yolo_infra\train_dataset\ks_vms\KS_honeywell_002_yolo",
+    r"D:\Dre\PDE_yolo_infra\train_dataset\ks_vms\KS_honeywell_03_dont_touch_yolo",
+    r"D:\Dre\PDE_yolo_infra\train_dataset\ks_vms\KS_honeywell_05_yolo",
 ]
 
 # Merged output folder.
-OUTPUT_DIR = os.path.join("transfer", "hph_packing_merged")
+OUTPUT_DIR = r"D:\Dre\PDE_yolo_infra\train_dataset\ks_vms\KS_honeywell"
 
-# Dataset whose classes.txt defines the canonical class order for the merged set.
-REFERENCE_DIR = os.path.join("transfer", "hph_packing_2")
+# Dataset whose data.yaml defines the canonical class order for the merged set.
+REFERENCE_DIR = r"D:\Dre\PDE_yolo_infra\train_dataset\ks_vms\KS_honeywell_002_yolo"
 
 IMAGE_EXTS = ('.jpg', '.jpeg', '.png', '.bmp')
 
@@ -24,10 +26,43 @@ def normalize(name):
 
 
 def read_classes(dataset_dir):
-    """Read classes.txt into an ordered list of class names."""
-    path = os.path.join(dataset_dir, "classes.txt")
-    with open(path, 'r', encoding='utf-8') as f:
-        return [line.strip() for line in f if line.strip()]
+    """Read data.yaml names as a list ordered by annotation class ID."""
+    path = os.path.join(dataset_dir, "data.yaml")
+    with open(path, 'r', encoding='utf-8-sig') as f:
+        data = yaml.safe_load(f)
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: expected a YAML mapping with 'names'.")
+
+    names = data.get("names")
+    if isinstance(names, dict):
+        by_id = {}
+        for raw_id, name in names.items():
+            if isinstance(raw_id, bool) or not isinstance(raw_id, (int, str)):
+                raise ValueError(f"{path}: invalid class ID {raw_id!r}.")
+            try:
+                class_id = int(raw_id)
+            except ValueError:
+                raise ValueError(f"{path}: invalid class ID {raw_id!r}.") from None
+            if class_id < 0 or class_id in by_id:
+                raise ValueError(f"{path}: negative or duplicate class ID {raw_id!r}.")
+            by_id[class_id] = name
+        if set(by_id) != set(range(len(by_id))):
+            raise ValueError(f"{path}: class IDs must be consecutive starting at 0.")
+        names = [by_id[i] for i in range(len(by_id))]
+
+    if not isinstance(names, list) or not names:
+        raise ValueError(f"{path}: 'names' must be a nonempty list or ID mapping.")
+    seen = set()
+    for name in names:
+        if not isinstance(name, str) or not normalize(name):
+            raise ValueError(f"{path}: class names must be nonempty strings.")
+        key = normalize(name)
+        if key in seen:
+            raise ValueError(f"{path}: ambiguous class name {name!r} after normalization.")
+        seen.add(key)
+    if "nc" in data and data["nc"] != len(names):
+        raise ValueError(f"{path}: 'nc' does not match the number of names.")
+    return names
 
 
 def build_remap(source_classes, name_to_target):
@@ -38,7 +73,7 @@ def build_remap(source_classes, name_to_target):
         if key not in name_to_target:
             raise ValueError(
                 f"Class '{name}' not found in canonical classes. "
-                f"Update {REFERENCE_DIR}/classes.txt or check the source."
+                f"Update {REFERENCE_DIR}/data.yaml or check the source."
             )
         remap[src_id] = name_to_target[key]
     return remap
@@ -50,11 +85,20 @@ def remap_label_file(src_path, dst_path, remap):
         lines = f.readlines()
 
     out_lines = []
-    for line in lines:
+    for line_number, line in enumerate(lines, 1):
         parts = line.split()
         if not parts:
             continue
-        src_id = int(parts[0])
+        try:
+            src_id = int(parts[0])
+        except ValueError:
+            raise ValueError(
+                f"{src_path}:{line_number}: invalid class ID {parts[0]!r}."
+            ) from None
+        if src_id not in remap:
+            raise ValueError(
+                f"{src_path}:{line_number}: class ID {src_id} is not defined in data.yaml."
+            )
         parts[0] = str(remap[src_id])
         out_lines.append(" ".join(parts))
 
@@ -69,6 +113,11 @@ def merge_datasets():
     canonical = read_classes(REFERENCE_DIR)
     name_to_target = {normalize(n): i for i, n in enumerate(canonical)}
     print(f"Canonical classes ({len(canonical)}): {canonical}")
+    # Validate every class list before copying any images or labels.
+    source_remaps = [
+        (src_dir, build_remap(read_classes(src_dir), name_to_target))
+        for src_dir in SOURCE_DIRS
+    ]
 
     out_images = os.path.join(OUTPUT_DIR, "images")
     out_labels = os.path.join(OUTPUT_DIR, "labels")
@@ -78,9 +127,7 @@ def merge_datasets():
     total_images = 0
     total_labels = 0
 
-    for src_dir in SOURCE_DIRS:
-        src_classes = read_classes(src_dir)
-        remap = build_remap(src_classes, name_to_target)
+    for src_dir, remap in source_remaps:
         is_identity = all(k == v for k, v in remap.items())
 
         images_dir = os.path.join(src_dir, "images")
@@ -126,12 +173,11 @@ def merge_datasets():
         f.write("\n".join(canonical) + "\n")
 
     with open(os.path.join(OUTPUT_DIR, "data.yaml"), 'w', encoding='utf-8') as f:
-        f.write("path: " + os.path.abspath(OUTPUT_DIR) + "\n")
-        f.write("train: images\n")
-        f.write("val: images\n")
-        f.write("names:\n")
-        for i, name in enumerate(canonical):
-            f.write(f"  '{i}': {name}\n")
+        yaml.safe_dump(
+            {"path": os.path.abspath(OUTPUT_DIR), "train": "images", "val": "images",
+             "nc": len(canonical), "names": dict(enumerate(canonical))},
+            f, sort_keys=False, allow_unicode=True,
+        )
 
     print(
         f"\nDone. Merged {total_images} images and {total_labels} labels "

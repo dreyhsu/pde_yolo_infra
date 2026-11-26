@@ -5,8 +5,8 @@ import json
 
 MASK_FILE = 'ks_vms_masks.json'
 IMAGE_EXTENSIONS = ['*.jpg', '*.jpeg', '*.png', '*.JPG', '*.JPEG', '*.PNG']
-GLOBAL_OUTPUT_DIR = r'D:\Dre\PDE_yolo_infra\image\masked_ks_vms_train_data'
-ROOT_IMAGE_DIR = r'D:\Dre\PDE_yolo_infra\image\ks_vms_train_data'
+GLOBAL_OUTPUT_DIR = r'D:\Dre\PDE_yolo_infra\image\masked_ks_vms_07'
+ROOT_IMAGE_DIR = r'D:\Dre\PDE_yolo_infra\image\ks_vms_07'
 
 def save_masks(masks, filename=MASK_FILE):
     with open(filename, 'w') as f:

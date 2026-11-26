@@ -14,6 +14,7 @@ video_name,start,end,new_name
 2026-03-24_033415,0:25,0:32,glove_stick2
 2026-03-24_033415,0:37,0:44,glove_stick3
 2026-03-24_033415,0:53,1:01,glove_stick4
+2026-09-18_064319_ace_mount,0:00,2:16,ace_mount
 p01_no_manual,0:10,0:27,P01_1
 r550_no_manual,0:02,0:07,r550_no_manaul
 2026-04-16_063517,1:42,1:50,p01_with_ac
@@ -35,5 +36,8 @@ video_2026-06-26_214046,09:32,10:19,ks_vms_battery_ng_test
 video_2026-06-26_233125,0:00,0:52,ks_vms_07
 video_2026-06-26_233125,0:53,1:44,ks_vms_08
 video_2026-06-26_233125,1:46,2:40,ks_vms_09
-
-
+no_b_02,0:03,0:53,no_battery_01
+folded_box,0:00,0:40,folded_box
+folded_box,2:49,4:58,slow_pack1
+folded_box,5:00,5:47,slow_pack2
+20261119_160550_raw_20261125_142323,1:56,4:32,nk_cutsealant_01

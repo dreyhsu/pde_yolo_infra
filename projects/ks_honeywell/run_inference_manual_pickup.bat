@@ -6,11 +6,11 @@ if errorlevel 1 exit /b 1
 
 rem Edit these paths for your video and trained manual checkpoint.
 set "SOURCE=D:\Dre\PDE_yolo_infra\clip\ks_vms_05.mp4"
-set "MANUAL_WEIGHTS=D:\Dre\PDE_yolo_infra\model\admin_KS_honeywell_best_evaluation\KS_honeywell_yolo11m.pt"
+set "MANUAL_WEIGHTS=D:\Dre\PDE_yolo_infra\model\admin_KS_honeywell_best_evaluation\KS_honeywell_yolo11s.pt"
 set "HAND_WEIGHTS=D:\Dre\PDE_yolo_infra\model\hand_yolov8n.pt"
 set "ROI=projects\ks_honeywell\roi.json"
 set "CONFIG=projects\ks_honeywell\inference_manual_pickup_config.json"
-set "OUTPUT=D:\Dre\PDE_yolo_infra\projects\ks_honeywell\output\ks_vms_05_11.mp4"
+set "OUTPUT=D:\Dre\PDE_yolo_infra\projects\ks_honeywell\output\ks_vms_05_11s.mp4"
 
 call conda activate 5090
 if errorlevel 1 (

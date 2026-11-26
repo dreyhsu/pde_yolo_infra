@@ -32,8 +32,8 @@
       "required_frames": 6
     },
     "box_folded": {
-      "confidence": 0.25,
-      "required_frames": 6
+      "confidence": 0.01,
+      "required_frames": 1
     },
     "scanner_in_box": {
       "confidence": 0.25,

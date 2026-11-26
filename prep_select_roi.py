@@ -2,8 +2,8 @@ import cv2
 import os
 
 # --- Configuration ---
-IMAGE_PATH = os.path.join("image", "ks_vms_train_data", "ks_vms_train_data_frame_00000.jpg")
-OUTPUT_TXT = "saved_rois.txt"
+IMAGE_PATH = os.path.join("image", "wahoo_ace_mount", "wahoo_ace_mount_frame_00000.jpg")
+OUTPUT_TXT = "wahoo_saved_rois.txt"
 
 # --- Global Variables ---
 ref_point = []       # Stores the two clicks for the current ROI

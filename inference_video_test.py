@@ -3,10 +3,10 @@ import os
 
 def run_inference():
     # Model path as specified by the user
-    model_path = r"D:\Dre\PDE_yolo_infra\logs\hph_hw\yolo11n2\weights\best.pt"
+    model_path = r"D:\Dre\NK_PM_CutSealant\model\yolo11s_CutSealant_20260107.pt"
     # model_path = r"D:\Dre\PDE_yolo_infra\logs\hph_hw\pt_yolo_precision_run\weights\best.pt"
     # Video path as specified by the user
-    video_path = r"D:\Dre\PDE_yolo_infra\video\hph_honeywell\test_1video_2026-06-07_001448.mp4"
+    video_path = r"D:\Dre\PDE_yolo_infra\clip\nk_cutsealant_01.mp4"
 
     # Check if files exist
     if not os.path.exists(model_path):
