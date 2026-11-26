@@ -120,6 +120,7 @@ preview window to stop early.
 
 ### 📊 Data Management (`data_`)
 - `data_collect_labels.py`: Organizes labels and images into standard YOLO directory structure.
+- `data_merge_datasets.py`: Merges datasets and remaps annotation class IDs by the names in each dataset's `data.yaml`. Install PyYAML (`python -m pip install pyyaml`), set `SOURCE_DIRS` (three or more folders), `REFERENCE_DIR` (desired class order), and `OUTPUT_DIR` at the top of the script, then run `python data_merge_datasets.py`. Each source folder must contain `data.yaml`, `images/`, and `labels/` with matching image/label stems. YAML `names` can be a list or an ID mapping with consecutive IDs starting at 0. Matching ignores case, spaces, hyphens, and underscores; ambiguous names and classes absent from the reference are rejected. Filenames must be unique across datasets. Sources are copied into a flat output; the generated YAML points both train and val at `images`, so configure a validation split before training.
 - `data_rename_unique.py`: Prepends folder names to files to ensure unique filenames.
 - `data_augment_yolo.py`: CLI for YOLO/VOC dataset augmentation with bounding box syncing.
 - `data_augment_images.py`: Quick batch image-only augmentation using Albumentations.

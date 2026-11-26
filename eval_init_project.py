@@ -24,8 +24,7 @@ def classes_from_data_yaml(path):
     """
     Pull the class names out of a YOLO data.yaml without importing pyyaml.
 
-    No script in this repo depends on pyyaml -- data_merge_datasets.py even writes
-    data.yaml by hand -- so we keep that constraint and parse the two shapes
+    Keep this evaluation initializer independent of pyyaml and parse the two shapes
     ultralytics actually emits:  names: [a, b]  and  names:\n  0: a
     """
     with open(path, "r", encoding="utf-8") as f:
